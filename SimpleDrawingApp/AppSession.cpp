@@ -5,11 +5,65 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <vector>
 
 namespace {
 
 void GetSessionIniPath(wchar_t* path, size_t pathChars) {
     GetModuleSiblingPathW(path, pathChars, L"session.ini");
+}
+
+// Win32 profile W functions preserve Unicode only if the INI is already
+// UTF-16. Upgrade legacy ANSI files atomically, preserving all sections.
+bool EnsureUnicodeSessionFile(const wchar_t* path) {
+    std::vector<char> bytes;
+    HANDLE input = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (input != INVALID_HANDLE_VALUE) {
+        LARGE_INTEGER size{};
+        if (!GetFileSizeEx(input, &size) || size.QuadPart < 0 || size.QuadPart > 1024 * 1024) {
+            CloseHandle(input);
+            return false;
+        }
+        bytes.resize(static_cast<size_t>(size.QuadPart));
+        DWORD read = 0;
+        const bool ok = bytes.empty() || (ReadFile(input, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) && read == bytes.size());
+        CloseHandle(input);
+        if (!ok) return false;
+        if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xff && static_cast<unsigned char>(bytes[1]) == 0xfe) return true;
+    } else if (GetLastError() != ERROR_FILE_NOT_FOUND) {
+        return false;
+    }
+    std::wstring text;
+    if (!bytes.empty()) {
+        const int count = MultiByteToWideChar(CP_ACP, 0, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0);
+        if (count <= 0) return false;
+        text.resize(static_cast<size_t>(count));
+        if (MultiByteToWideChar(CP_ACP, 0, bytes.data(), static_cast<int>(bytes.size()), text.data(), count) != count) return false;
+    }
+    std::wstring dir(path);
+    const size_t slash = dir.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) return false;
+    dir.resize(slash + 1);
+    wchar_t tempPath[MAX_PATH] = {};
+    if (!GetTempFileNameW(dir.c_str(), L"ats", 0, tempPath)) return false;
+    HANDLE output = CreateFileW(tempPath, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (output == INVALID_HANDLE_VALUE) {
+        DeleteFileW(tempPath);
+        return false;
+    }
+    const wchar_t bom = 0xfeff;
+    DWORD written = 0;
+    bool ok = WriteFile(output, &bom, sizeof(bom), &written, nullptr) && written == sizeof(bom);
+    const DWORD byteCount = static_cast<DWORD>(text.size() * sizeof(wchar_t));
+    if (ok && byteCount != 0) ok = WriteFile(output, text.data(), byteCount, &written, nullptr) && written == byteCount;
+    if (ok) ok = FlushFileBuffers(output) != FALSE;
+    CloseHandle(output);
+    if (ok) ok = MoveFileExW(tempPath, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+    if (!ok) DeleteFileW(tempPath);
+    return ok;
 }
 
 void SyncLastDocumentFromRecent() {
@@ -158,7 +212,7 @@ void PruneMissingRecentPaths() {
 void SaveSessionState() {
     wchar_t iniPath[MAX_PATH] = {};
     GetSessionIniPath(iniPath, MAX_PATH);
-    if (!iniPath[0]) return;
+    if (!iniPath[0] || !EnsureUnicodeSessionFile(iniPath)) return;
     WritePrivateProfileStringW(L"Session", L"LastDocument",
         gLastDocumentPath[0] ? gLastDocumentPath : L"", iniPath);
     for (int i = 0; i < kMaxRecentDocuments; ++i) {
@@ -172,9 +226,10 @@ void SaveSessionState() {
 
 void SetDocumentPath(const wchar_t* path) {
     if (path && path[0]) {
-        wcsncpy_s(gDocumentPath, path, _TRUNCATE);
-        RememberBrowseDirFromPath(path);
-        RememberRecentPath(path);
+        const std::wstring stablePath(path);
+        wcsncpy_s(gDocumentPath, stablePath.c_str(), _TRUNCATE);
+        RememberBrowseDirFromPath(stablePath.c_str());
+        RememberRecentPath(stablePath.c_str());
         SaveSessionState();
     } else {
         gDocumentPath[0] = L'\0';

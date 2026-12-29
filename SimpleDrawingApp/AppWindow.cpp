@@ -398,25 +398,33 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
         else if ((HWND)lParam == hwndLayerOpacity) {
             if (suppressLayerNotify) break;
             const WORD scrollCode = LOWORD(wParam);
-            // Capture once at drag start; commit a single undo step on ENDSCROLL.
-            static std::unique_ptr<LayerStack> layerOpacityBefore;
-            if (scrollCode == SB_THUMBTRACK || scrollCode == SB_THUMBPOSITION) {
-                if (!layerOpacityBefore) {
-                    layerOpacityBefore = LayerHistory::Capture(gLayers);
-                }
-                const int opacity = static_cast<int>(SendMessage(hwndLayerOpacity, TBM_GETPOS, 0, 0));
-                gLayers.SetActiveOpacity(opacity);
-                InvalidateComposite();
-                RefreshLayerList();
-                MarkDirty(hwnd);
-                InvalidateCanvas();
-                UpdateStatusBar(hwnd);
-            } else if (scrollCode == SB_ENDSCROLL) {
-                if (layerOpacityBefore) {
-                    gHistory.Commit(std::move(layerOpacityBefore));
-                    layerOpacityBefore.reset();
-                }
+            // Store one undo snapshot at the first actual drag change, not
+            // at release (capture loss must not leave edits unrecorded).
+            static bool dragRecorded = false;
+            if (scrollCode == SB_ENDSCROLL) {
+                dragRecorded = false;
+                break;
             }
+            const bool drag = scrollCode == SB_THUMBTRACK || scrollCode == SB_THUMBPOSITION;
+            const bool discrete = scrollCode == SB_LINEUP || scrollCode == SB_LINEDOWN ||
+                scrollCode == SB_PAGEUP || scrollCode == SB_PAGEDOWN ||
+                scrollCode == SB_TOP || scrollCode == SB_BOTTOM;
+            if (!drag && !discrete) break;
+            if (discrete) dragRecorded = false;
+            const int opacity = static_cast<int>(SendMessage(hwndLayerOpacity, TBM_GETPOS, 0, 0));
+            const Layer* active = gLayers.ActiveLayer();
+            if (!active || active->opacity == opacity) break;
+            if (!dragRecorded && !gHistory.Push(gLayers, gSel)) {
+                RefreshLayerList();
+                break;
+            }
+            if (drag) dragRecorded = true;
+            gLayers.SetActiveOpacity(opacity);
+            InvalidateComposite();
+            RefreshLayerList();
+            MarkDirty(hwnd);
+            InvalidateCanvas();
+            UpdateStatusBar(hwnd);
         }
         break;
     }

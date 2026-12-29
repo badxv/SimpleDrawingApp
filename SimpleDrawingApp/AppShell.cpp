@@ -212,12 +212,8 @@ void RefreshLayerList() {
     for (int i = gLayers.Count() - 1; i >= 0; --i) {
         const Layer* layer = gLayers.At(i);
         if (!layer) continue;
-        char label[96];
-        sprintf_s(label, "%s%s  %d%%",
-            layer->visible ? "" : "[H] ",
-            layer->name.c_str(),
-            layer->opacity);
-        const std::wstring wide = Utf8ToWide(label);
+        const std::wstring wide = (layer->visible ? L"" : L"[H] ") +
+            Utf8ToWide(layer->name.c_str()) + L"  " + std::to_wstring(layer->opacity) + L"%";
         const int idx = static_cast<int>(SendMessageW(hwndLayerList, LB_ADDSTRING, 0,
             reinterpret_cast<LPARAM>(wide.c_str())));
         SendMessageW(hwndLayerList, LB_SETITEMDATA, idx, i);

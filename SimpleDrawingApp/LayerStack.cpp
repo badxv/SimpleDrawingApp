@@ -129,8 +129,7 @@ bool LayerStack::Resize(int width, int height, COLORREF backgroundPad) {
     }
 
     for (size_t i = 0; i < layers_.size(); ++i) {
-        layers_[i].bitmap = std::move(next[i].bmp);
-        layers_[i].graphics = std::move(next[i].g);
+        layers_[i].ReplaceSurface(std::move(next[i].bmp), std::move(next[i].g));
     }
     width_ = width;
     height_ = height;
@@ -182,8 +181,8 @@ enum class GeomTransform {
 
 bool TransformLayerBitmap(Bitmap* src, int outW, int outH, GeomTransform kind,
     bool isBackground, OwnedSurface& out) {
-    out.bmp.reset();
     out.g.reset();
+    out.bmp.reset();
     if (!src || outW < 1 || outH < 1) return false;
 
     out.bmp = Atelier::MakeBitmap(outW, outH, PixelFormat32bppARGB);
@@ -253,8 +252,7 @@ bool ApplyGeomTransform(std::vector<Layer>& layers, int width, int height, GeomT
     }
 
     for (size_t i = 0; i < layers.size(); ++i) {
-        layers[i].bitmap = std::move(next[i].bmp);
-        layers[i].graphics = std::move(next[i].g);
+        layers[i].ReplaceSurface(std::move(next[i].bmp), std::move(next[i].g));
     }
     if (outW) *outW = newW;
     if (outH) *outH = newH;
@@ -402,8 +400,7 @@ bool LayerStack::MergeActiveDown() {
         }
     }
 
-    lower.bitmap = std::move(mergedBmp);
-    lower.graphics = std::move(mergedG);
+    lower.ReplaceSurface(std::move(mergedBmp), std::move(mergedG));
 
     layers_.erase(layers_.begin() + static_cast<ptrdiff_t>(upperIdx));
     --active_;
@@ -441,7 +438,12 @@ bool LayerStack::NormalizeLayerName(const char* name, std::string& out) {
     size_t len = strlen(name);
     while (len > 0 && (name[len - 1] == ' ' || name[len - 1] == '\t')) --len;
     if (len == 0) return false;
-    if (len > 64) len = 64;
+    if (len > 64) {
+        len = 64;
+        // Never split a UTF-8 code point at the byte limit.
+        while (len > 0 && (static_cast<unsigned char>(name[len]) & 0xC0) == 0x80) --len;
+    }
+    if (len == 0) return false;
     out.assign(name, len);
     return true;
 }

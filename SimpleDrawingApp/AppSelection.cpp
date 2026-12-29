@@ -237,28 +237,26 @@ void DrawSelectionOverlay(Graphics* g) {
     }
 }
 
-void CopySelection(HWND hwnd) {
+bool CopySelection(HWND hwnd) {
     Atelier::GdiplusBitmapPtr shot = CaptureSelectionPixels();
-    if (!shot) return;
+    if (!shot) return false;
     CopyBitmapToWinClipboard(shot.get());
     SetInternalClipboard(std::move(shot));
     (void)hwnd;
+    return true;
 }
 
 void DeleteSelection(HWND hwnd) {
-    if (!gSel.hasMarquee) return;
+    if (!gSel.hasMarquee || gSel.w < 1 || gSel.h < 1) return;
     EnsureCanvas(hwnd);
+    if (!gSel.isFloating && !gLayers.ActiveGraphics()) return;
 
-    // Floating pixels live only in floatBmp. Stamp them onto the layer
-    // before Push so undo restores the deleted content (history does not
-    // track selection float state).
+    // A floating selection is not part of the layer bitmap. Capture both
+    // before discarding it, never stamp-and-erase destination pixels.
+    if (!gHistory.Push(gLayers, gSel)) return;
     if (gSel.isFloating) {
-        StampFloatingSelection();
-    }
-
-    gHistory.Push(gLayers);
-    Graphics* ag = gLayers.ActiveGraphics();
-    if (ag && gSel.w >= 1 && gSel.h >= 1) {
+        DestroySelFloat();
+    } else if (Graphics* ag = gLayers.ActiveGraphics(); ag && gSel.w >= 1 && gSel.h >= 1) {
         const Layer* layer = gLayers.ActiveLayer();
         if (layer && layer->isBackground) {
             SolidBrush brush(GdiplusFromColor(gTheme.canvasBg));
@@ -269,10 +267,9 @@ void DeleteSelection(HWND hwnd) {
             ag->FillRectangle(&brush, gSel.x, gSel.y, gSel.w, gSel.h);
             ag->SetCompositingMode(CompositingModeSourceOver);
         }
-        InvalidateComposite();
     }
-    gSel.hasMarquee = false;
-    gSel.w = gSel.h = 0;
+    ClearSelection(false);
+    InvalidateComposite();
     MarkDirty(hwnd);
     InvalidateCanvas();
     PublishSelectionChanged(hwnd);
@@ -280,8 +277,7 @@ void DeleteSelection(HWND hwnd) {
 
 void CutSelection(HWND hwnd) {
     if (!gSel.hasMarquee) return;
-    CopySelection(hwnd);
-    DeleteSelection(hwnd);
+    if (CopySelection(hwnd)) DeleteSelection(hwnd);
 }
 
 void PasteSelection(HWND hwnd) {
@@ -312,7 +308,7 @@ void PasteSelection(HWND hwnd) {
         if (pasteY < 0) pasteY = 0;
     }
 
-    gHistory.Push(gLayers);
+    if (!gHistory.Push(gLayers, gSel)) return;
     gSel.hasMarquee = true;
     gSel.isFloating = true;
     gSel.floatBmp = std::move(owned);

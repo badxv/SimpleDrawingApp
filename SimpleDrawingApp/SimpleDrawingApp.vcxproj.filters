@@ -39,6 +39,9 @@
     <ClInclude Include="LayerHistory.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="SelectionState.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="LayerStack.h">
       <Filter>Header Files</Filter>
     </ClInclude>

@@ -141,10 +141,13 @@ static void ViewportOnCanvasDown(HWND hwnd, HWND parent, int localX, int localY,
 
     if (currentTool == DrawTool::Select) {
         if (SelectionHitTest(docX, docY)) {
-            gHistory.Push(gLayers);
+            auto before = LayerHistory::Capture(gLayers, gSel);
+            if (!before) return;
             if (!gSel.isFloating) {
                 LiftSelection();
+                if (!gSel.isFloating) return;
             }
+            gHistory.Commit(std::move(before));
             gSel.moving = true;
             gSel.creating = false;
             gSel.grabDX = docX - gSel.x;
@@ -173,7 +176,8 @@ static void ViewportOnCanvasDown(HWND hwnd, HWND parent, int localX, int localY,
     ClearSelection(true);
 
     if (currentTool == DrawTool::Fill) {
-        auto before = LayerHistory::Capture(gLayers);
+        auto before = LayerHistory::Capture(gLayers, gSel);
+        if (!before) return;
         if (FloodFillCanvas(gLayers.ActiveBitmap(), docX, docY, penColor, OpacityToAlpha())) {
             gHistory.Commit(std::move(before));
             InvalidateComposite();
@@ -188,7 +192,10 @@ static void ViewportOnCanvasDown(HWND hwnd, HWND parent, int localX, int localY,
     if (!strokeGraphics) {
         return;
     }
-    gHistory.Push(gLayers);
+    if (!gHistory.Push(gLayers, gSel)) {
+        DestroyStrokeLayer();
+        return;
+    }
     isDrawing = true;
     lastPoint.x = docX;
     lastPoint.y = docY;

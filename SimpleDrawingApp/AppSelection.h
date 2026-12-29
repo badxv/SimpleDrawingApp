@@ -11,7 +11,7 @@ bool SelectionHitTest(int docX, int docY);
 void LiftSelection();
 void StampFloatingSelection();
 void DrawSelectionOverlay(Gdiplus::Graphics* g);
-void CopySelection(HWND hwnd);
+bool CopySelection(HWND hwnd);
 void CutSelection(HWND hwnd);
 void PasteSelection(HWND hwnd);
 void DeleteSelection(HWND hwnd);

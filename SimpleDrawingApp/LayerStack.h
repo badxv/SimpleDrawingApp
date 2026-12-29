@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <utility>
 #include "AtelierRaii.h"
 
 struct Layer {
@@ -15,6 +16,29 @@ struct Layer {
     bool visible = true;
     int opacity = 100; // 1-100
     bool isBackground = false;
+
+    Layer() = default;
+    Layer(Layer&&) noexcept = default;
+    Layer& operator=(Layer&& other) noexcept {
+        if (this != &other) {
+            ReplaceSurface(std::move(other.bitmap), std::move(other.graphics));
+            name = std::move(other.name);
+            visible = other.visible;
+            opacity = other.opacity;
+            isBackground = other.isBackground;
+        }
+        return *this;
+    }
+    Layer(const Layer&) = delete;
+    Layer& operator=(const Layer&) = delete;
+
+    void ReplaceSurface(Atelier::GdiplusBitmapPtr nextBitmap,
+                        Atelier::GdiplusGraphicsPtr nextGraphics) noexcept {
+        // Graphics refers to the bitmap: destroy it before its image.
+        graphics.reset();
+        bitmap = std::move(nextBitmap);
+        graphics = std::move(nextGraphics);
+    }
 };
 
 // Bottom-to-top layer stack. Index 0 is the bottom (background).

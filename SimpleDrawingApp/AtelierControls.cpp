@@ -212,6 +212,7 @@ LRESULT CALLBACK SliderProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_LBUTTONDOWN: {
         SliderState* st = SliderOf(hwnd);
         if (!st) return 0;
+        SetFocus(hwnd);
         SetCapture(hwnd);
         st->dragging = true;
         RECT client = {};
@@ -247,9 +248,36 @@ LRESULT CALLBACK SliderProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     case WM_CAPTURECHANGED: {
         SliderState* st = SliderOf(hwnd);
-        if (st) st->dragging = false;
+        if (st && st->dragging) {
+            st->dragging = false;
+            NotifySlider(hwnd, SB_ENDSCROLL);
+        }
         return 0;
     }
+    case WM_KEYDOWN: {
+        SliderState* st = SliderOf(hwnd);
+        if (!st || st->dragging) return 0;
+        int next = st->pos;
+        WORD code = 0;
+        switch (wParam) {
+        case VK_LEFT: case VK_UP: next--; code = SB_LINEUP; break;
+        case VK_RIGHT: case VK_DOWN: next++; code = SB_LINEDOWN; break;
+        case VK_PRIOR: next -= 10; code = SB_PAGEUP; break;
+        case VK_NEXT: next += 10; code = SB_PAGEDOWN; break;
+        case VK_HOME: next = st->minVal; code = SB_TOP; break;
+        case VK_END: next = st->maxVal; code = SB_BOTTOM; break;
+        default: return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+        next = ClampInt(next, st->minVal, st->maxVal);
+        if (next != st->pos) {
+            st->pos = next;
+            InvalidateRect(hwnd, NULL, FALSE);
+            NotifySlider(hwnd, code);
+        }
+        return 0;
+    }
+    case WM_GETDLGCODE:
+        return DLGC_WANTARROWS;
     case WM_MOUSEWHEEL: {
         HWND parent = GetParent(hwnd);
         if (parent) return SendMessageA(parent, WM_MOUSEWHEEL, wParam, lParam);

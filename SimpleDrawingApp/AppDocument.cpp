@@ -29,10 +29,18 @@ const CanvasPreset kPresets[] = {
     { "Custom", 0, 0 }
 };
 
+Atelier::GdiplusBitmapPtr CreateDocumentImage() {
+    if (!gSel.isFloating) return gLayers.CreateComposite();
+    auto staged = gLayers.Clone();
+    if (!staged || !gSel.floatBmp || !staged->ActiveGraphics()) return nullptr;
+    if (staged->ActiveGraphics()->DrawImage(gSel.floatBmp.get(), gSel.x, gSel.y) != Ok) return nullptr;
+    return staged->CreateComposite();
+}
+
 bool WriteDocumentToPath(HWND hwnd, const wchar_t* path) {
-    ClearSelection(true);
-    Bitmap* flat = GetCompositeBitmap();
-    if (flat && SaveCanvasToFile(flat, path)) {
+    auto flat = CreateDocumentImage();
+    if (flat && SaveCanvasToFile(flat.get(), path)) {
+        ClearSelection(true);
         SetDocumentPath(path);
         MarkClean(hwnd);
         ClearAutosaveRecovery();
@@ -45,10 +53,6 @@ bool WriteDocumentToPath(HWND hwnd, const wchar_t* path) {
 bool OpenDocumentFromPath(HWND hwnd, const wchar_t* filePath) {
     if (!filePath || !filePath[0]) return false;
 
-    DestroyStrokeLayer();
-    isDrawing = false;
-    ClearSelection(false);
-
     Atelier::GdiplusBitmapPtr loaded = LoadImageFromFile(filePath);
     if (!loaded) {
         return false;
@@ -56,6 +60,9 @@ bool OpenDocumentFromPath(HWND hwnd, const wchar_t* filePath) {
     if (!gLayers.ReplaceWithImage(loaded.get())) {
         return false;
     }
+    DestroyStrokeLayer();
+    isDrawing = false;
+    ClearSelection(false);
     SyncDocSizeFromBitmap();
     scrollX = 0;
     scrollY = 0;
@@ -96,11 +103,12 @@ bool ResizeDocument(HWND hwnd, int newWidth, int newHeight, bool pushHistory, bo
         CommitStrokeLayer();
     }
     DestroyStrokeLayer();
-    ClearSelection(false);
+    ClearSelection(true);
 
-    std::unique_ptr<LayerStack> before;
+    LayerHistory::SnapshotPtr before;
     if (pushHistory) {
-        before = LayerHistory::Capture(gLayers);
+        before = LayerHistory::Capture(gLayers, gSel);
+        if (!before) return false;
     }
 
     if (!gLayers.Resize(newWidth, newHeight, gTheme.canvasBg)) {
@@ -127,10 +135,8 @@ void ClearCanvas(HWND hwnd, bool pushHistory) {
     EnsureCanvas(hwnd);
     DestroyStrokeLayer();
     isDrawing = false;
+    if (pushHistory && !gHistory.Push(gLayers, gSel)) return;
     ClearSelection(false);
-    if (pushHistory) {
-        gHistory.Push(gLayers);
-    }
     gLayers.ClearAllContent(gTheme.canvasBg);
     InvalidateComposite();
     MarkDirty(hwnd);
@@ -146,10 +152,10 @@ void FlattenLayers(HWND hwnd) {
         CommitStrokeLayer();
     }
     DestroyStrokeLayer();
-    ClearSelection(false);
+    ClearSelection(true);
 
-    auto before = LayerHistory::Capture(gLayers);
-    if (!gLayers.FlattenVisible()) {
+    auto before = LayerHistory::Capture(gLayers, gSel);
+    if (!before || !gLayers.FlattenVisible()) {
         return;
     }
     gHistory.Commit(std::move(before));
@@ -170,7 +176,7 @@ void BeginImageGeometryEdit(HWND hwnd) {
         CommitStrokeLayer();
     }
     DestroyStrokeLayer();
-    ClearSelection(false);
+    ClearSelection(true);
 }
 
 void EndImageGeometryEdit(HWND hwnd, bool sizeChanged) {
@@ -187,7 +193,7 @@ void EndImageGeometryEdit(HWND hwnd, bool sizeChanged) {
     UpdateStatusBar(hwnd);
 }
 
-bool CommitGeometryIf(HWND hwnd, bool ok, std::unique_ptr<LayerStack> before, bool sizeChanged) {
+bool CommitGeometryIf(HWND hwnd, bool ok, LayerHistory::SnapshotPtr before, bool sizeChanged) {
     if (!ok) return false;
     gHistory.Commit(std::move(before));
     EndImageGeometryEdit(hwnd, sizeChanged);
@@ -198,25 +204,29 @@ bool CommitGeometryIf(HWND hwnd, bool ok, std::unique_ptr<LayerStack> before, bo
 
 void FlipDocumentHorizontal(HWND hwnd) {
     BeginImageGeometryEdit(hwnd);
-    auto before = LayerHistory::Capture(gLayers);
+    auto before = LayerHistory::Capture(gLayers, gSel);
+    if (!before) return;
     CommitGeometryIf(hwnd, gLayers.FlipHorizontal(), std::move(before), false);
 }
 
 void FlipDocumentVertical(HWND hwnd) {
     BeginImageGeometryEdit(hwnd);
-    auto before = LayerHistory::Capture(gLayers);
+    auto before = LayerHistory::Capture(gLayers, gSel);
+    if (!before) return;
     CommitGeometryIf(hwnd, gLayers.FlipVertical(), std::move(before), false);
 }
 
 void RotateDocument90Cw(HWND hwnd) {
     BeginImageGeometryEdit(hwnd);
-    auto before = LayerHistory::Capture(gLayers);
+    auto before = LayerHistory::Capture(gLayers, gSel);
+    if (!before) return;
     CommitGeometryIf(hwnd, gLayers.Rotate90Clockwise(), std::move(before), true);
 }
 
 void RotateDocument90Ccw(HWND hwnd) {
     BeginImageGeometryEdit(hwnd);
-    auto before = LayerHistory::Capture(gLayers);
+    auto before = LayerHistory::Capture(gLayers, gSel);
+    if (!before) return;
     CommitGeometryIf(hwnd, gLayers.Rotate90CounterClockwise(), std::move(before), true);
 }
 
@@ -398,8 +408,8 @@ void ExportDocument(HWND hwnd) {
     if (!GetSaveFileNameW(&ofn)) return;
 
     // Flatten layers only — do not change the active document path or dirty flag.
-    Bitmap* flat = GetCompositeBitmap();
-    if (flat && SaveCanvasToFile(flat, filePath)) {
+    auto flat = CreateDocumentImage();
+    if (flat && SaveCanvasToFile(flat.get(), filePath)) {
         RememberBrowseDirFromPath(filePath);
         return;
     }
@@ -409,7 +419,7 @@ void ExportDocument(HWND hwnd) {
 void PrintDocument(HWND hwnd) {
     EnsureCanvas(hwnd);
 
-    Bitmap* flat = GetCompositeBitmap();
+    auto flat = CreateDocumentImage();
     if (!flat) {
         MessageBoxW(hwnd, L"Nothing to print.", L"Print", MB_OK | MB_ICONINFORMATION);
         return;
@@ -455,7 +465,7 @@ void PrintDocument(HWND hwnd) {
                 Graphics printer(hdc);
                 printer.SetPageUnit(UnitPixel);
                 printer.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-                printer.DrawImage(flat, destX, destY, destW, destH);
+                printer.DrawImage(flat.get(), destX, destY, destW, destH);
                 EndPage(hdc);
                 ok = true;
             }
@@ -481,9 +491,9 @@ void AutosaveIfNeeded(HWND hwnd) {
     GetAutosavePath(path, MAX_PATH);
     if (!path[0]) return;
 
-    Bitmap* flat = GetCompositeBitmap();
+    auto flat = CreateDocumentImage();
     if (!flat) return;
-    SaveCanvasToFile(flat, path);
+    SaveCanvasToFile(flat.get(), path);
 }
 
 bool OfferAutosaveRecovery(HWND hwnd) {
@@ -591,10 +601,8 @@ void UndoDocument(HWND hwnd) {
     EnsureCanvas(hwnd);
     DestroyStrokeLayer();
     isDrawing = false;
-    // Drop float without stamping: history snapshots are layer-only.
-    // Move/lift Push is pre-lift; paste Push is pre-float — both restore correctly.
-    ClearSelection(false);
-    if (gHistory.Undo(gLayers)) {
+    if (gHistory.Undo(gLayers, gSel)) {
+        if (gSel.isFloating) SetActiveTool(DrawTool::Select);
         SyncDocSizeFromBitmap();
         InvalidateComposite();
         UpdateScrollBars();
@@ -609,8 +617,8 @@ void RedoDocument(HWND hwnd) {
     EnsureCanvas(hwnd);
     DestroyStrokeLayer();
     isDrawing = false;
-    ClearSelection(false);
-    if (gHistory.Redo(gLayers)) {
+    if (gHistory.Redo(gLayers, gSel)) {
+        if (gSel.isFloating) SetActiveTool(DrawTool::Select);
         SyncDocSizeFromBitmap();
         InvalidateComposite();
         UpdateScrollBars();

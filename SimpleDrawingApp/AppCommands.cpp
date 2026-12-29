@@ -37,15 +37,16 @@ void InvalidateColorChips() {
 }
 
 bool TryRenameActiveLayer(HWND hwnd) {
-    char name[80] = {};
-    if (!PromptLayerRename(hwnd, name, sizeof(name))) return false;
+    std::string name;
+    if (!PromptLayerRename(hwnd, name)) return false;
     std::string normalized;
     const Layer* cur = gLayers.ActiveLayer();
-    if (!cur || !LayerStack::NormalizeLayerName(name, normalized) || normalized == cur->name) {
+    if (!cur || !LayerStack::NormalizeLayerName(name.c_str(), normalized) || normalized == cur->name) {
         return false;
     }
-    auto before = LayerHistory::Capture(gLayers);
-    if (!gLayers.RenameActive(name)) return false;
+    auto before = LayerHistory::Capture(gLayers, gSel);
+    if (!before) return false;
+    if (!gLayers.RenameActive(name.c_str())) return false;
     gHistory.Commit(std::move(before));
     RefreshLayerList();
     MarkDirty(hwnd);
@@ -224,7 +225,8 @@ bool HandleAppCommand(HWND hwnd, int cmdId, int notifyCode) {
     case IDC_LAYER_ADD:
         ClearSelection(true);
         {
-            auto before = LayerHistory::Capture(gLayers);
+            auto before = LayerHistory::Capture(gLayers, gSel);
+            if (!before) return true;
             if (gLayers.AddLayer()) {
                 gHistory.Commit(std::move(before));
                 InvalidateComposite();
@@ -238,7 +240,8 @@ bool HandleAppCommand(HWND hwnd, int cmdId, int notifyCode) {
     case IDC_LAYER_DEL:
         ClearSelection(true);
         {
-            auto before = LayerHistory::Capture(gLayers);
+            auto before = LayerHistory::Capture(gLayers, gSel);
+            if (!before) return true;
             if (gLayers.DeleteActiveLayer()) {
                 gHistory.Commit(std::move(before));
                 InvalidateComposite();
@@ -252,7 +255,8 @@ bool HandleAppCommand(HWND hwnd, int cmdId, int notifyCode) {
     case IDC_LAYER_DUP:
         ClearSelection(true);
         {
-            auto before = LayerHistory::Capture(gLayers);
+            auto before = LayerHistory::Capture(gLayers, gSel);
+            if (!before) return true;
             if (gLayers.DuplicateActiveLayer()) {
                 gHistory.Commit(std::move(before));
                 InvalidateComposite();
@@ -266,7 +270,8 @@ bool HandleAppCommand(HWND hwnd, int cmdId, int notifyCode) {
     case IDC_LAYER_UP:
         ClearSelection(true);
         {
-            auto before = LayerHistory::Capture(gLayers);
+            auto before = LayerHistory::Capture(gLayers, gSel);
+            if (!before) return true;
             if (gLayers.MoveActiveUp()) {
                 gHistory.Commit(std::move(before));
                 InvalidateComposite();
@@ -279,7 +284,8 @@ bool HandleAppCommand(HWND hwnd, int cmdId, int notifyCode) {
     case IDC_LAYER_DOWN:
         ClearSelection(true);
         {
-            auto before = LayerHistory::Capture(gLayers);
+            auto before = LayerHistory::Capture(gLayers, gSel);
+            if (!before) return true;
             if (gLayers.MoveActiveDown()) {
                 gHistory.Commit(std::move(before));
                 InvalidateComposite();
@@ -293,7 +299,9 @@ bool HandleAppCommand(HWND hwnd, int cmdId, int notifyCode) {
         if (suppressLayerNotify) return true;
         {
             const bool checked = SendMessageA(hwndLayerVisible, BM_GETCHECK, 0, 0) == BST_CHECKED;
-            gHistory.Push(gLayers);
+            const Layer* active = gLayers.ActiveLayer();
+            if (!active || active->visible == checked) return true;
+            if (!gHistory.Push(gLayers, gSel)) { RefreshLayerList(); return true; }
             gLayers.SetActiveVisible(checked);
             InvalidateComposite();
             RefreshLayerList();
@@ -545,7 +553,8 @@ bool HandleAppCommand(HWND hwnd, int cmdId, int notifyCode) {
     case IDM_DUPLICATE_LAYER:
         ClearSelection(true);
         {
-            auto before = LayerHistory::Capture(gLayers);
+            auto before = LayerHistory::Capture(gLayers, gSel);
+            if (!before) return true;
             if (gLayers.DuplicateActiveLayer()) {
                 gHistory.Commit(std::move(before));
                 InvalidateComposite();
@@ -559,7 +568,8 @@ bool HandleAppCommand(HWND hwnd, int cmdId, int notifyCode) {
     case IDM_MERGE_DOWN:
         ClearSelection(true);
         {
-            auto before = LayerHistory::Capture(gLayers);
+            auto before = LayerHistory::Capture(gLayers, gSel);
+            if (!before) return true;
             if (gLayers.MergeActiveDown()) {
                 gHistory.Commit(std::move(before));
                 InvalidateComposite();

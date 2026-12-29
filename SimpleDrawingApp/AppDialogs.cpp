@@ -2,6 +2,8 @@
 #include "AppState.h"
 #include "LayerStack.h"
 #include "Resource.h"
+#include "AbrCommon.h"
+#include <string>
 
 #include <cstring>
 
@@ -88,7 +90,7 @@ static INT_PTR CALLBACK ShortcutsDlgProc(HWND hDlg, UINT message, WPARAM wParam,
 }
 
 struct LayerRenameState {
-    char out[80];
+    std::wstring out;
 };
 
 static INT_PTR CALLBACK LayerRenameDlgProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -99,7 +101,7 @@ static INT_PTR CALLBACK LayerRenameDlgProc(HWND hDlg, UINT message, WPARAM wPara
         SetWindowLongPtrA(hDlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
         const Layer* layer = gLayers.ActiveLayer();
         if (layer) {
-            SetDlgItemTextA(hDlg, IDC_LAYER_NAME, layer->name.c_str());
+            SetDlgItemTextW(hDlg, IDC_LAYER_NAME, Utf8ToWide(layer->name.c_str()).c_str());
         }
         if (HWND edit = GetDlgItem(hDlg, IDC_LAYER_NAME)) {
             SendMessageA(edit, EM_SETSEL, 0, -1);
@@ -112,7 +114,12 @@ static INT_PTR CALLBACK LayerRenameDlgProc(HWND hDlg, UINT message, WPARAM wPara
         switch (LOWORD(wParam)) {
         case IDOK:
             if (state) {
-                GetDlgItemTextA(hDlg, IDC_LAYER_NAME, state->out, sizeof(state->out));
+                const HWND edit = GetDlgItem(hDlg, IDC_LAYER_NAME);
+                const int length = GetWindowTextLengthW(edit);
+                std::wstring text(static_cast<size_t>(length) + 1, L'\0');
+                const int copied = GetWindowTextW(edit, text.data(), length + 1);
+                text.resize(static_cast<size_t>(copied));
+                state->out = std::move(text);
             }
             EndDialog(hDlg, IDOK);
             return TRUE;
@@ -135,15 +142,14 @@ void ShowShortcutsDialog(HWND owner) {
     DialogBoxW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SHORTCUTS), owner, ShortcutsDlgProc);
 }
 
-bool PromptLayerRename(HWND owner, char* outName, size_t outChars) {
-    if (!outName || outChars == 0 || !gLayers.ActiveLayer()) return false;
-    outName[0] = '\0';
-
-    LayerRenameState state = {};
+bool PromptLayerRename(HWND owner, std::string& outName) {
+    outName.clear();
+    if (!gLayers.ActiveLayer()) return false;
+    LayerRenameState state{};
     if (DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_LAYER_RENAME), owner,
             LayerRenameDlgProc, reinterpret_cast<LPARAM>(&state)) != IDOK) {
         return false;
     }
-    strncpy_s(outName, outChars, state.out, _TRUNCATE);
+    outName = NarrowPathSegment(state.out.c_str());
     return true;
 }

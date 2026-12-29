@@ -1,11 +1,12 @@
 #pragma once
 
 #include "LayerStack.h"
+#include "SelectionState.h"
 #include <cstddef>
 #include <deque>
 #include <memory>
 
-// Snapshot-based undo/redo for the full layer stack.
+// Snapshot-based undo/redo for layers and floating selection pixels.
 class LayerHistory {
 public:
     // Soft cap on retained undo (and redo) snapshots. Large canvases use a
@@ -19,31 +20,37 @@ public:
     LayerHistory(const LayerHistory&) = delete;
     LayerHistory& operator=(const LayerHistory&) = delete;
 
+    struct Snapshot {
+        std::unique_ptr<LayerStack> layers;
+        SelectionState selection;
+    };
+    using SnapshotPtr = std::unique_ptr<Snapshot>;
+
     void Clear();
     // Snapshot `stack` now (pre-mutation). Null on OOM.
-    static std::unique_ptr<LayerStack> Capture(const LayerStack& stack);
+    static SnapshotPtr Capture(const LayerStack& stack, const SelectionState& selection);
     // Takes ownership; no-op if snapshot is null. Clears the redo stack.
-    void Commit(std::unique_ptr<LayerStack> snapshot);
+    bool Commit(SnapshotPtr snapshot);
     // Convenience: Capture + Commit in one step (use only when the mutation
     // cannot fail after this call, e.g. stroke begin / clear canvas).
-    void Push(const LayerStack& stack);
+    bool Push(const LayerStack& stack, const SelectionState& selection);
 
     bool CanUndo() const;
     bool CanRedo() const;
-    bool Undo(LayerStack& stack);
-    bool Redo(LayerStack& stack);
+    bool Undo(LayerStack& stack, SelectionState& selection);
+    bool Redo(LayerStack& stack, SelectionState& selection);
 
     size_t UndoCount() const { return undoStack_.size(); }
     size_t RedoCount() const { return redoStack_.size(); }
     static size_t EffectiveMaxDepth(int docWidth, int docHeight);
 
 private:
-    std::deque<std::unique_ptr<LayerStack>> undoStack_;
-    std::deque<std::unique_ptr<LayerStack>> redoStack_;
+    std::deque<SnapshotPtr> undoStack_;
+    std::deque<SnapshotPtr> redoStack_;
 
     size_t maxDepth_ = kMaxDepth;
 
-    static void FreeStack(std::deque<std::unique_ptr<LayerStack>>& stack);
-    static void TrimFront(std::deque<std::unique_ptr<LayerStack>>& stack, size_t maxDepth);
+    static void FreeStack(std::deque<SnapshotPtr>& stack);
+    static void TrimFront(std::deque<SnapshotPtr>& stack, size_t maxDepth);
     void RememberDepthFor(const LayerStack& stack);
 };
